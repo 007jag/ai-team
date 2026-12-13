@@ -1,0 +1,62 @@
+name: Gemini builds from issue
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  build:
+    # Only runs when the issue is labeled "gemini" AND was created by the repo owner
+    if: github.event.label.name == 'gemini' && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Gemini
+        id: gemini
+        uses: google-github-actions/run-gemini-cli@v0
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          prompt: |
+            Write a complete, working single-file HTML app (HTML, CSS and JavaScript all in one file) for this request.
+            Reply with ONLY the code inside one ```html code block. No explanation.
+
+            Request title: ${{ github.event.issue.title }}
+
+            Request details:
+            ${{ github.event.issue.body }}
+
+      - name: Save the file and open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SUMMARY: ${{ steps.gemini.outputs.summary }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          DIR="gemini-issue-${ISSUE_NUMBER}"
+          mkdir -p "$DIR"
+          python3 - <<'PY'
+          import os, re
+          text = os.environ["SUMMARY"]
+          m = re.search(r"```(?:html)?\s*\n(.*?)```", text, re.S)
+          code = m.group(1) if m else text
+          path = "gemini-issue-" + os.environ["ISSUE_NUMBER"] + "/index.html"
+          open(path, "w").write(code)
+          PY
+          BRANCH="gemini/issue-${ISSUE_NUMBER}"
+          git config user.name "gemini-builder"
+          git config user.email "gemini-builder@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add "$DIR"
+          git commit -m "Gemini: ${ISSUE_TITLE}"
+          git push origin "$BRANCH"
+          gh pr create --base "$BASE" --head "$BRANCH" \
+            --title "Gemini: ${ISSUE_TITLE}" \
+            --body "Built by Gemini for #${ISSUE_NUMBER}. Open ${DIR}/index.html in a browser to run it."
