@@ -18,24 +18,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Gemini CLI
+        run: npm install -g @google/gemini-cli@0.73.0
+
       - name: Run Gemini
-        id: gemini
-        uses: google-github-actions/run-gemini-cli@v0
-        with:
-          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
-          prompt: |
-            Write a complete, working single-file HTML app (HTML, CSS and JavaScript all in one file) for this request.
-            Reply with ONLY the code inside one ```html code block. No explanation.
-
-            Request title: ${{ github.event.issue.title }}
-
-            Request details:
-            ${{ github.event.issue.body }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          PROMPT="Write a complete, working single-file HTML app (HTML, CSS and JavaScript all in one file) for this request. Reply with ONLY the code inside one html code block. No explanation. Request title: ${ISSUE_TITLE}. Request details: ${ISSUE_BODY}"
+          gemini --skip-trust -p "$PROMPT" > "$RUNNER_TEMP/gemini-out.txt" 2> "$RUNNER_TEMP/gemini-err.txt" || { cat "$RUNNER_TEMP/gemini-err.txt"; exit 1; }
+          if [ ! -s "$RUNNER_TEMP/gemini-out.txt" ]; then
+            echo "Gemini returned no output"
+            cat "$RUNNER_TEMP/gemini-err.txt"
+            exit 1
+          fi
 
       - name: Save the file and open pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SUMMARY: ${{ steps.gemini.outputs.summary }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           BASE: ${{ github.event.repository.default_branch }}
@@ -44,7 +47,7 @@ jobs:
           mkdir -p "$DIR"
           python3 - <<'PY'
           import os, re
-          text = os.environ["SUMMARY"]
+          text = open(os.environ["RUNNER_TEMP"] + "/gemini-out.txt").read()
           m = re.search(r"```(?:html)?\s*\n(.*?)```", text, re.S)
           code = m.group(1) if m else text
           path = "gemini-issue-" + os.environ["ISSUE_NUMBER"] + "/index.html"
