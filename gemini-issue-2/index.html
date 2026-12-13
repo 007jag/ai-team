@@ -66,21 +66,70 @@
     }
 
     .top-bar {
+      position: relative;
       width: 100%;
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
+      align-items: center;
+      min-height: 48px;
       z-index: 10;
     }
 
+    .high-score-hud {
+      background: rgba(0, 0, 0, 0.4);
+      border: 2px solid #ffffff;
+      border-radius: 12px;
+      padding: 4px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+      min-width: 76px;
+    }
+
+    .high-score-header {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .high-score-icon {
+      font-size: 11px;
+      line-height: 1;
+    }
+
+    .high-score-label {
+      font-size: 10px;
+      font-weight: 800;
+      color: #ffd700;
+      text-shadow: 1px 1px 0 #000;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+
+    .high-score-val {
+      font-size: 18px;
+      font-weight: 900;
+      color: #ffffff;
+      text-shadow: 1px 1px 0 #000;
+      line-height: 1.1;
+    }
+
     .score-hud {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
       font-size: 52px;
       font-weight: 900;
       color: #ffffff;
       text-shadow: 3px 3px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 4px 8px rgba(0,0,0,0.4);
       letter-spacing: 2px;
       transition: transform 0.1s ease;
-      margin: 0 auto;
+      pointer-events: none;
     }
 
     .sound-btn {
@@ -143,8 +192,22 @@
       font-weight: 700;
       color: #ffffff;
       text-shadow: 1px 1px 2px #000;
-      margin-bottom: 26px;
+      margin-bottom: 14px;
       letter-spacing: 1px;
+    }
+
+    .start-best-score {
+      font-size: 15px;
+      font-weight: 800;
+      color: #ffd700;
+      text-shadow: 2px 2px 0 #000;
+      letter-spacing: 1.5px;
+      margin-bottom: 22px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 2px solid rgba(255, 255, 255, 0.4);
+      padding: 6px 18px;
+      border-radius: 20px;
+      backdrop-filter: blur(2px);
     }
 
     .tap-guide {
@@ -286,7 +349,13 @@
 
     <div class="ui-layer">
       <div class="top-bar">
-        <div style="width: 42px;"></div>
+        <div id="highScoreHud" class="high-score-hud">
+          <div class="high-score-header">
+            <span class="high-score-icon">🏆</span>
+            <span class="high-score-label">HIGH SCORE</span>
+          </div>
+          <span id="bestScoreHud" class="high-score-val">0</span>
+        </div>
         <div id="scoreHud" class="score-hud">0</div>
         <button id="soundBtn" class="sound-btn" aria-label="Toggle Sound">🔊</button>
       </div>
@@ -295,6 +364,7 @@
       <div id="startScreen" class="screen-overlay">
         <div class="title-banner">Flappy Bird 2</div>
         <div class="subtitle">TAP OR PRESS SPACE TO FLAP</div>
+        <div class="start-best-score">HIGH SCORE: <span id="startBestVal">0</span></div>
         <div class="tap-guide">
           <div class="pulse-tap">👆</div>
           <div class="pulse-text">READY? TAP TO FLY!</div>
@@ -318,7 +388,7 @@
             <span id="cardScore" class="card-value">0</span>
           </div>
           <div class="card-row">
-            <span class="card-label">Best Score</span>
+            <span class="card-label">High Score</span>
             <span id="cardBest" class="card-value">0</span>
           </div>
         </div>
@@ -410,6 +480,8 @@
       const canvas = document.getElementById('gameCanvas');
       const ctx = canvas.getContext('2d');
       const scoreHud = document.getElementById('scoreHud');
+      const bestScoreHud = document.getElementById('bestScoreHud');
+      const startBestVal = document.getElementById('startBestVal');
       const startScreen = document.getElementById('startScreen');
       const gameOverScreen = document.getElementById('gameOverScreen');
       const cardScore = document.getElementById('cardScore');
@@ -433,10 +505,17 @@
 
       let score = 0;
       let bestScore = parseInt(localStorage.getItem('flappy2_best') || '0', 10);
+      if (isNaN(bestScore)) bestScore = 0;
       let frames = 0;
 
       // Screen Flash
       let flashAlpha = 0;
+
+      function updateBestScoreUI() {
+        if (bestScoreHud) bestScoreHud.textContent = bestScore;
+        if (startBestVal) startBestVal.textContent = bestScore;
+        if (cardBest) cardBest.textContent = bestScore;
+      }
 
       // Resizing & Scaling
       function resizeCanvas() {
@@ -638,8 +717,8 @@
         width: 62,
         gap: 138,
         minTop: 55,
-        speed: 2.3,
-        spawnInterval: 105,
+        speed: 3.5,
+        spawnInterval: 70,
 
         reset() {
           this.items = [];
@@ -676,9 +755,15 @@
               p.passed = true;
               score++;
               scoreHud.textContent = score;
-              scoreHud.style.transform = 'scale(1.35)';
-              setTimeout(() => { scoreHud.style.transform = 'scale(1)'; }, 130);
+              scoreHud.style.transform = 'translate(-50%, -50%) scale(1.35)';
+              setTimeout(() => { scoreHud.style.transform = 'translate(-50%, -50%)'; }, 130);
               playSound('score');
+
+              if (score > bestScore) {
+                bestScore = score;
+                localStorage.setItem('flappy2_best', bestScore.toString());
+                updateBestScoreUI();
+              }
             }
 
             // Pipe Collision Detection (AABB with circle padding)
@@ -984,7 +1069,7 @@
 
         // Show Game Over Modal
         cardScore.textContent = score;
-        cardBest.textContent = bestScore;
+        updateBestScoreUI();
         updateMedalUI(score);
 
         setTimeout(() => {
@@ -996,6 +1081,8 @@
         score = 0;
         frames = 0;
         scoreHud.textContent = '0';
+        scoreHud.style.transform = 'translate(-50%, -50%)';
+        updateBestScoreUI();
         bird.reset();
         pipes.reset();
         particles = [];
@@ -1078,7 +1165,8 @@
 
       // Initial Kickoff
       bestScore = parseInt(localStorage.getItem('flappy2_best') || '0', 10);
-      cardBest.textContent = bestScore;
+      if (isNaN(bestScore)) bestScore = 0;
+      updateBestScoreUI();
       requestAnimationFrame(loop);
     })();
   </script>
