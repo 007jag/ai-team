@@ -1,0 +1,61 @@
+name: Claude builds from issue
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+
+jobs:
+  build:
+    # Only runs when the issue is labeled "claude" AND was created by the repo owner
+    if: github.event.label.name == 'claude' && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          claude_args: --max-turns 30 --allowedTools "Read,Write,Edit,Glob,Grep,Bash"
+          prompt: |
+            Build what this GitHub issue asks for, working in the current checkout.
+            - Put everything in a new folder named after the project (lowercase-with-dashes).
+            - Prefer the simplest setup that runs (a single HTML file for browser games).
+            - Test it as far as you can, and fix any errors you find.
+            - Add a README.md in that folder with exact steps to run it.
+            - Do not modify anything under .github/.
+
+            Issue title: ${{ github.event.issue.title }}
+
+            Issue description:
+            ${{ github.event.issue.body }}
+
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "Claude finished but produced no file changes."
+            exit 0
+          fi
+          BRANCH="claude/issue-${ISSUE_NUMBER}"
+          git config user.name "claude-builder"
+          git config user.email "claude-builder@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "Claude: ${ISSUE_TITLE}"
+          git push origin "$BRANCH"
+          gh pr create --base "$BASE" --head "$BRANCH" \
+            --title "Claude: ${ISSUE_TITLE}" \
+            --body "Built by Claude for #${ISSUE_NUMBER}. See the README in the new folder for how to run it."
