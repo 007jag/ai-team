@@ -1,0 +1,80 @@
+name: Gemini edits a game
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  edit:
+    # Only runs when the issue is labeled "gemini-edit" AND was created by the repo owner
+    if: github.event.label.name == 'gemini-edit' && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Gemini CLI
+        run: npm install -g @google/gemini-cli@0.73.0
+
+      - name: Ask Gemini to edit the newest game
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          DIR=$(ls -d gemini-issue-*/ 2>/dev/null | sed 's#/$##' | sort -V | tail -n 1)
+          if [ -z "$DIR" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "No game found on the main branch. Merge the game's pull request first."
+            exit 1
+          fi
+          echo "GAME_DIR=$DIR" >> "$GITHUB_ENV"
+          {
+            echo "Here is the complete current code of a single-file HTML game:"
+            echo '```html'
+            cat "$DIR/index.html"
+            echo '```'
+            echo
+            echo "Change request title: ${ISSUE_TITLE}"
+            echo "Change request details: ${ISSUE_BODY}"
+            echo
+            echo "Apply the requested changes and keep everything else working. Reply with ONLY the complete updated file inside one html code block. No explanation."
+          } > "$RUNNER_TEMP/prompt.txt"
+          gemini --skip-trust -p "Follow the instructions in the input." < "$RUNNER_TEMP/prompt.txt" > "$RUNNER_TEMP/gemini-out.txt" 2> "$RUNNER_TEMP/gemini-err.txt" || { cat "$RUNNER_TEMP/gemini-err.txt"; exit 1; }
+          if [ ! -s "$RUNNER_TEMP/gemini-out.txt" ]; then
+            echo "Gemini returned no output"
+            cat "$RUNNER_TEMP/gemini-err.txt"
+            exit 1
+          fi
+
+      - name: Save the edit and open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          text = open(os.environ["RUNNER_TEMP"] + "/gemini-out.txt").read()
+          m = re.search(r"```(?:html)?\s*\n(.*?)```", text, re.S)
+          code = m.group(1) if m else text
+          open(os.environ["GAME_DIR"] + "/index.html", "w").write(code)
+          PY
+          BRANCH="gemini/edit-${ISSUE_NUMBER}"
+          git config user.name "gemini-builder"
+          git config user.email "gemini-builder@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add "$GAME_DIR"
+          git commit -m "Gemini edit: ${ISSUE_TITLE}"
+          git push origin "$BRANCH"
+          gh pr create --base "$BASE" --head "$BRANCH" \
+            --title "Gemini edit: ${ISSUE_TITLE}" \
+            --body "Edit for #${ISSUE_NUMBER}, applied to ${GAME_DIR}/index.html."
